@@ -1,9 +1,10 @@
 import axios from "axios";
 import { apiError, unwrap, type ApiEnvelope } from "./apiEnvelope.ts";
+import { API_ORIGIN, apiUrl } from "./apiOrigin.ts";
 
 /**
  * `GET /api/client-config` (spec 6, phase 3 A7). It lives outside `/api/v1`, so it has its own client with base URL
- * `/api` (the shared `api` instance is `/api/v1`). The web always asks with `platform=web`; for web the version
+ * `/api` on the same `VITE_API_BASE_URL` origin (the shared `api` instance is `/api/v1`). The web always asks with `platform=web`; for web the version
  * fields are null and both update flags false, so only the maintenance fields matter here.
  */
 export interface ClientConfig {
@@ -26,7 +27,7 @@ export const MAINTENANCE_FALLBACK_MESSAGE = "서비스 점검 중이에요. 잠�
 export const CLIENT_CONFIG_TIMEOUT_MS = 5_000;
 const INACTIVE: MaintenanceState = { active: false };
 
-export const configApi = axios.create({ baseURL: "/api", timeout: CLIENT_CONFIG_TIMEOUT_MS });
+export const configApi = axios.create({ baseURL: apiUrl(API_ORIGIN, "/api"), timeout: CLIENT_CONFIG_TIMEOUT_MS });
 
 export async function fetchClientConfig(signal?: AbortSignal): Promise<ClientConfig> {
   return unwrap((await configApi.get<ApiEnvelope<ClientConfig>>("/client-config",

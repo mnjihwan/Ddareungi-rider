@@ -23,7 +23,7 @@ EC2(단일 호스트)
 
 | 파일 | 역할 |
 |---|---|
-| `.github/workflows/deploy.yml` | `workflow_run`(CI success·push·main) 빌드+배포, `workflow_dispatch(action, image_tag)` 롤백·강제 재시작·점검 켜기/끄기(빌드 없음) |
+| `.github/workflows/deploy.yml` | `workflow_run`(CI success·push·main, 저장소 변수 `DEPLOY_TARGET=aws-ec2`일 때만) 빌드+배포, `workflow_dispatch(action, image_tag)` 롤백·강제 재시작·점검 켜기/끄기(빌드 없음) |
 | `deploy/ec2/deploy.sh` | blue/green 전환, `--force-restart`, `maintenance on\|off`. 실패·INT/TERM 시 이전 상태로 되돌리고 exit ≠ 0 |
 | `deploy/aws/ssm-document-deploy.json` | 전용 SSM Command 문서 템플릿: 호스트의 `deploy.sh`만 실행, 파라미터 정규식·허용값 검증, 스크립트 sha256 확인 |
 | `deploy/ec2/nginx/{ddareungi,locations,upstream-backend}.conf` | 사이트, 공용 location, 초기 upstream |
@@ -132,6 +132,7 @@ EC2(단일 호스트)
 | 값 | 위치 | 비고 |
 |---|---|---|
 | AWS 계정 ID | `deploy/aws/*.json`의 `<ACCOUNT_ID>`(로컬 사본) | 커밋하지 않음 |
+| 자동 배포 켜기 | 저장소 수준 Actions 변수 `DEPLOY_TARGET=aws-ec2` | 2026-12-09 추가. 작업 조건은 `production` 환경에 들어가기 전에 평가되므로 환경 변수가 아닌 저장소 변수여야 한다. 없으면 main push 후 Deploy 작업은 실패하지 않고 건너뛴다 |
 | 리전 | GitHub `vars.AWS_REGION`, `/etc/ddareungi/deploy.env` | ap-northeast-2 가정 [추정] |
 | ECR 저장소명(백엔드·웹) | `vars.ECR_BACKEND_REPOSITORY`, `vars.ECR_WEB_REPOSITORY`, 정책 `<ECR_*>` | 웹을 비우면 백엔드만 배포 |
 | GitHub OIDC provider, 배포 역할 ARN | IAM, `vars.AWS_DEPLOY_ROLE_ARN` | 신뢰 정책 sub는 `repo:mnjihwan/Ddareungi-rider:environment:production` |
@@ -151,7 +152,7 @@ EC2(단일 호스트)
 2. [ ] **프록시 forwarded 설정 확인(필수)**: `backend.env`에 `SERVER_FORWARD_HEADERS_STRATEGY=native`, nginx `locations.conf`의 `proxy_set_header X-Forwarded-For $remote_addr`. 앞단에 ALB/CloudFront가 있으면 nginx `set_real_ip_from`/`real_ip_header`를 먼저 설정. **틀리면 모든 사용자가 한 Rate Limit 키를 공유해 대량 429가 난다**(Rate Limit 키는 `getRemoteAddr()` [사실: `RateLimitInterceptor`]).
 3. [ ] **MySQL에 대여소 데이터가 있음**(수집기 1회 이상 실행): 없으면 readiness `stationCatalog`가 DOWN이라 배포가 실패하고 기존 버전이 유지된다.
 4. [ ] SSM 파라미터 등록(`aws ssm get-parameters-by-path --path /ddareungi/production/backend/ --query 'Parameters[].Name'`로 이름만 확인).
-5. [ ] GitHub `production` 환경 변수·승인자 설정, 장기 키 없음.
+5. [ ] GitHub `production` 환경 변수·승인자 설정, 장기 키 없음. 저장소 변수 `DEPLOY_TARGET=aws-ec2` 설정(없으면 자동 배포를 건너뜀).
 6. [ ] 첫 배포는 `workflow_dispatch`로 할 수 없다(ECR에 이미지가 없음). main push → CI 성공 → Deploy 승인 순서로 진행.
 7. [ ] 배포 로그(Actions의 "deploy.sh stdout/stderr" 그룹)에서 `ready`, `smoke ok (direct ...)`, `smoke ok (via nginx)`, `committed` 확인. exit 3이면 호스트 `deploy.sh`가 커밋 버전과 다르다(8장).
 8. [ ] 외부에서 확인: `curl -i https://<DOMAIN>/api/v1/routes/status`(200), 브라우저에서 지도 표시, 같은 IP에서 연속 호출 시 429가 **그 IP에만** 걸리는지(가능하면 두 네트워크에서) 확인.

@@ -2,9 +2,13 @@
 
 > 현재 작업 내역·코드 현황·미검증 항목·결정 필요 사항은 [docs/status-2026-11-19.md](docs/status-2026-11-19.md)에 정리되어 있습니다(로드맵 Phase 0~3, 개발 브랜치 기준).
 
-현재 서비스는 PC·모바일 브라우저용 `Ddareungi-rider/web`에서 이용할 수 있습니다. Android·iOS 앱 개발은 `Ddareungi-rider/mobile`의 Expo PoC에서 시작합니다. 앱의 현재 상태와 실행 준비는 [모바일 앱 안내](Ddareungi-rider/mobile/README.md), 전체 개발 순서는 [AGENTS.md](AGENTS.md)를 참고하세요.
+현재 서비스는 PC·모바일 브라우저용 `Ddareungi-rider/web`에서 이용할 수 있습니다. Android·iOS 앱은 `Ddareungi-rider/mobile`의 Expo 앱으로 개발 빌드 검증 단계입니다. 앱의 현재 상태와 실행 준비는 [모바일 앱 안내](Ddareungi-rider/mobile/README.md), 전체 개발 순서는 [AGENTS.md](AGENTS.md)를 참고하세요.
 
 Python 기반 대여·반납 수요 학습은 [AI 실행 안내](ai/README.md)를 참고하세요. 요일·10분 통계와 LightGBM을 시간순으로 평가하고 결과를 저장하는 오프라인 기반 코드입니다. 실제 웹 예측 연결 전 단계이며, 원본 수집 방법은 [데이터 수집 안내](docs/data-collection.md)에 있습니다.
+
+## v0.2.0 — API 계약 정비, 모바일 앱, 웹 정적 배포 준비
+
+백엔드 로드맵 Phase 0~3(공통 응답·실시간 최신성·`/routes/search`·Rate Limit·점검 모드·관측), 대여소 재고 비교, Expo 모바일 앱, Cloudflare Pages 웹 배포 준비를 포함합니다. v0.1.0과 호환되지 않는 v1 응답 변경이 있습니다. 변경 내용, 검증 결과와 운영 전 확인사항은 [릴리스 기록](docs/releases/0.2.0.md)을 참고하세요.
 
 ## v0.1.0 — 1차 웹 기능 릴리스
 
@@ -234,9 +238,13 @@ OD CSV/ZIP은 `bikeseoul_data/data/oa-21229`, 이용통계 CSV는 `bikeseoul_dat
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\collect-data-once.ps1
 ```
 
+## 웹 배포 (Cloudflare Pages)
+
+웹은 Cloudflare Pages에 정적 파일로 올리고 `drider.kro.kr`로 연결합니다. Pages 빌드에 `VITE_API_BASE_URL`(백엔드 HTTPS origin)과 `KAKAO_MAPS_JAVASCRIPT_KEY`를 지정하고, 백엔드에는 `APP_CORS_ALLOWED_ORIGINS=https://drider.kro.kr`을 설정합니다. Pages 설정, 도메인 연결, 카카오 도메인 등록, 백엔드 요건(Supabase 사용 시 차이 포함)은 [docs/deploy-cloudflare-pages.md](docs/deploy-cloudflare-pages.md)를 참고하세요.
+
 ## 배포 (EC2, Phase 3 O7 초안)
 
-main에 push되어 CI가 성공하면 `.github/workflows/deploy.yml`이 `production` 환경 승인 후 GitHub OIDC로 AWS 역할을 맡아 이미지를 ECR에 커밋 SHA 태그로 올리고, **전용 SSM Command 문서**(`deploy/aws/ssm-document-deploy.json`, 기본 이름 `ddareungi-deploy`)로 EC2에 설치된 `deploy/ec2/deploy.sh`를 실행합니다. 문서는 호스트 스크립트의 sha256이 배포 커밋과 같을 때만 실행하므로 `deploy.sh`가 바뀐 커밋은 관리자가 먼저 호스트 스크립트를 갱신해야 합니다. 스크립트는 blue/green(127.0.0.1:18081/18082)으로 새 컨테이너의 readiness를 확인하고, 새 색 포트를 직접 스모크한 뒤 nginx upstream을 바꾸고, nginx 경유 스모크가 실패하면 되돌립니다(INT/TERM 신호도 롤백). 스모크는 `/api/client-config?platform=web`의 `maintenance` 값과 `/api/v1/routes/status`의 `"configured":true`를 확인합니다.
+저장소 Actions 변수 `DEPLOY_TARGET=aws-ec2`를 설정한 경우, main에 push되어 CI가 성공하면 `.github/workflows/deploy.yml`이 `production` 환경 승인 후 GitHub OIDC로 AWS 역할을 맡아 이미지를 ECR에 커밋 SHA 태그로 올리고, **전용 SSM Command 문서**(`deploy/aws/ssm-document-deploy.json`, 기본 이름 `ddareungi-deploy`)로 EC2에 설치된 `deploy/ec2/deploy.sh`를 실행합니다. 문서는 호스트 스크립트의 sha256이 배포 커밋과 같을 때만 실행하므로 `deploy.sh`가 바뀐 커밋은 관리자가 먼저 호스트 스크립트를 갱신해야 합니다. 스크립트는 blue/green(127.0.0.1:18081/18082)으로 새 컨테이너의 readiness를 확인하고, 새 색 포트를 직접 스모크한 뒤 nginx upstream을 바꾸고, nginx 경유 스모크가 실패하면 되돌립니다(INT/TERM 신호도 롤백). 스모크는 `/api/client-config?platform=web`의 `maintenance` 값과 `/api/v1/routes/status`의 `"configured":true`를 확인합니다.
 
 - 수동 실행(Actions → Deploy → Run workflow): `action=deploy` + `image_tag`(이전 SHA로 롤백), `action=force-restart` + `image_tag`(같은 이미지를 바뀐 env·비밀로 재생성), `action=maintenance-on|off`(`image_tag` 비움, 점검 켜기·끄기).
 - AWS 계정·리전·저장소·역할·인스턴스 값은 저장소에 없고 GitHub Environment 변수(`SSM_DEPLOY_DOCUMENT` 선택)와 자리표시자로만 둡니다. 런타임 비밀은 SSM Parameter Store SecureString이며, 조회 실패나 0개면 배포를 중단합니다.
