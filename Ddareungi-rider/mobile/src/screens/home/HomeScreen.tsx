@@ -42,12 +42,16 @@ import { BottomSheet, MapButtons, MapHeader, RiderIcon, type ViewMode } from './
 import { SearchField, SearchResults, SubmittedPlaceRow } from './ui/MapSearch';
 import { RoutePanel } from './ui/RoutePanel';
 import { ListPanel, SheetButton, StationPanel } from './ui/StationPanels';
-import { RiderTheme, RIDER_THEME_KEY, riderThemes } from './ui/theme';
+import { ACCENT, automaticDark, lh, RiderTheme, RIDER_THEME_KEY, riderThemes } from './ui/theme';
 
 const INITIAL_ZOOM = 16;
 const DEFAULT_MAP = { location: INITIAL_LOCATION, label: '강남역 주변' };
 const EMPTY_CLUSTERS: MapMarker[] = [];
 const EMPTY_STATIONS: Station[] = [];
+/** The web dismisses its toast after six seconds. */
+const MESSAGE_DURATION_MS = 6_000;
+/** The web re-checks the automatic theme every 30 seconds. */
+const THEME_CHECK_MS = 30_000;
 
 function projectPoint(point: Coordinates, bounds: MapBounds, width: number, height: number) {
   // The map is north-up and bounds span at most one degree. Scale to logical pixels
@@ -87,7 +91,9 @@ function RiderHome({ initialMap }: { initialMap: SavedMapLocation }) {
   const [zoomRequest, setZoomRequest] = useState<{ change: number } | { position: Coordinates; zoom: number }>();
   const [showPrivacy, setShowPrivacy] = useState(false);
   const [now, setNow] = useState(Date.now);
-  const [dark, setDark] = useState(() => new Date().getHours() >= 19 || new Date().getHours() < 7);
+  const [themePreference, setThemePreference] = useState<'light' | 'dark' | null>(null);
+  const [themeClock, setThemeClock] = useState(() => new Date());
+  const dark = themePreference ? themePreference === 'dark' : automaticDark(themeClock);
   const [radius, setRadius] = useState(500);
   const [nearbyLimit, setNearbyLimit] = useState<number | null>(5);
   const [filter, setFilter] = useState(false);
@@ -158,9 +164,11 @@ function RiderHome({ initialMap }: { initialMap: SavedMapLocation }) {
   useEffect(() => {
     let active = true;
     void AsyncStorage.getItem(RIDER_THEME_KEY).then((value) => {
-      if (active && !savedTheme.current && (value === 'light' || value === 'dark')) setDark(value === 'dark');
+      if (active && !savedTheme.current && (value === 'light' || value === 'dark')) setThemePreference(value);
     }).catch(() => {});
-    return () => { active = false; };
+    const timer = setInterval(() => setThemeClock(new Date()), THEME_CHECK_MS);
+    const subscription = AppState.addEventListener('change', (state) => { if (state === 'active') setThemeClock(new Date()); });
+    return () => { active = false; clearInterval(timer); subscription.remove(); };
   }, []);
 
   useEffect(() => {
@@ -300,10 +308,10 @@ function RiderHome({ initialMap }: { initialMap: SavedMapLocation }) {
     planner.endpoints, planner.pending, smokeRoute, location.point, view, selectedPlace]);
 
   function toggleTheme() {
-    const next = !dark;
+    const next = dark ? 'light' : 'dark';
     savedTheme.current = true;
-    setDark(next);
-    void AsyncStorage.setItem(RIDER_THEME_KEY, next ? 'dark' : 'light').catch(() => {});
+    setThemePreference(next);
+    void AsyncStorage.setItem(RIDER_THEME_KEY, next).catch(() => {});
   }
 
   function setMapPick(role?: RouteEndpointRole) {
@@ -499,24 +507,40 @@ function RiderHome({ initialMap }: { initialMap: SavedMapLocation }) {
   const subwayMessage = subway.isError ? '주변역 조회 불가' : subway.isFetching && !subway.data ? '찾는 중…'
     : subway.data?.length === 0 ? '2km 안에 지하철역이 없어요' : undefined;
   const routeEndpoint = planner.endpoints[activeEndpoint];
+  const toastMessage = mapPick ? undefined : notice || location.message;
+  const dismissToast = useRef(() => {});
+  dismissToast.current = () => {
+    if (notice) setNotice(undefined);
+    else if (location.message) location.cancel();
+  };
+  useEffect(() => {
+    if (!toastMessage) return;
+    const timer = setTimeout(() => dismissToast.current(), MESSAGE_DURATION_MS);
+    return () => clearTimeout(timer);
+  }, [toastMessage]);
+  const hideStationMarkers = view === 'route' && Boolean(routeStations || planner.pending);
+  const mapQueryFailed = !hideStationMarkers && Boolean(bounds && isSupportedViewport(bounds))
+    && (clusterZoom === undefined ? viewport.isError : clusters.isError);
 
+  const muted = theme.v('muted', '#52657C');
+  const warning = theme.v('warning', '#937B57');
   const footer = <View style={s.footer}>
     {saved.error && <Pressable accessibilityRole="button" onPress={() => void saved.reload()}>
-      <Text style={{ color: theme.error, fontSize: 11 }}>{saved.error} 다시 읽기</Text>
+      <Text style={[s.footerText, { color: warning }]}>{saved.error} 다시 읽기</Text>
     </Pressable>}
     {__DEV__ && <Pressable accessibilityRole="button" disabled={check.isPending} onPress={() => {
       planner.clearRoute(); setSelected(undefined); setView('route'); setFocus(undefined); check.mutate();
     }}>
-      <Text style={{ color: theme.muted, fontSize: 11 }}>{check.isPending ? '확인 중…' : '개발용 경로 확인'}</Text>
+      <Text style={[s.footerText, { color: muted }]}>{check.isPending ? '확인 중…' : '개발용 경로 확인'}</Text>
     </Pressable>}
     <Pressable accessibilityRole="button" onPress={() => setShowPrivacy(true)}>
-      <Text style={{ color: theme.muted, fontSize: 11 }}>개인정보 처리 안내</Text>
+      <Text style={[s.footerText, { color: muted }]}>개인정보 처리 안내</Text>
     </Pressable>
   </View>;
 
   return (
     <RiderTheme.Provider value={theme}>
-      <SafeAreaView style={[s.shell, { backgroundColor: theme.surface }]}>
+      <SafeAreaView style={[s.shell, { backgroundColor: theme.v('surface', '#FFFFFF') }]}>
         <StatusBar style={dark ? 'light' : 'dark'} />
         <MapHeader view={view} onView={switchView} favorites={favoriteIds.length} dark={dark} onTheme={toggleTheme} />
         <View style={s.workspace} onLayout={({ nativeEvent: { layout: { width, height } } }) => setWorkspaceSize({ width, height })}>
@@ -597,19 +621,19 @@ function RiderHome({ initialMap }: { initialMap: SavedMapLocation }) {
                 }
               }} />}
           </View>}
-          {(notice || location.message) && !mapPick && <Pressable accessibilityRole="button" accessibilityLiveRegion="polite"
-            onPress={() => { setNotice(undefined); location.cancel(); }}
-            style={[s.toast, { backgroundColor: theme.surface, bottom: sheetHeight + 12, borderColor: theme.border }]}>
-            <Text style={{ color: theme.text, fontSize: 11, flex: 1 }}>{notice || location.message}</Text>
-            <RiderIcon name="close" size={14} color={theme.quiet} />
-          </Pressable>}
+          {mapQueryFailed && <View pointerEvents="box-none" style={s.mapRetryRow}>
+            <Pressable accessibilityRole="button" onPress={refreshStations} style={s.mapRetry}>
+              <RiderIcon name="refresh" size={17} color="#FFFFFF" />
+              <Text style={s.mapRetryText}>지도 대여소 다시 불러오기</Text>
+            </Pressable>
+          </View>}
           {currentSelection && labelVisible && sheet !== 'full' && selectedLabelPoint &&
             selectedLabelPoint.x >= 0 && selectedLabelPoint.x <= workspaceWidth &&
             selectedLabelPoint.y >= 0 && selectedLabelPoint.y + 17 < workspaceHeight - sheetHeight && <View pointerEvents="none"
             style={[s.selectedLabelRow, { top: selectedLabelPoint.y + 14 }]}>
-            <View style={[s.selectedPlaceLabel, { backgroundColor: theme.surface,
+            <View style={[s.selectedPlaceLabel, { backgroundColor: theme.pick('#FFFFFFEB', '#303034'),
               transform: [{ translateX: selectedLabelPoint.x - workspaceWidth / 2 }] }]}>
-              <Text numberOfLines={1} style={{ color: theme.text, fontSize: 10, fontWeight: '600' }}>
+              <Text numberOfLines={1} style={[s.selectedPlaceText, { color: theme.v('text', '#334256') }]}>
                 {displayStationName(currentSelection.stationName)}
               </Text>
             </View>
@@ -618,25 +642,29 @@ function RiderHome({ initialMap }: { initialMap: SavedMapLocation }) {
             locate={() => useDeviceLocation()} locating={location.pending} />}
           {mapPick && <>
             <View style={[s.crosshair, { top: (workspaceHeight - PEEK_SHEET_HEIGHT) / 2 }]} pointerEvents="none">
+              <View style={s.crosshairTarget}><View style={s.crosshairTargetInner} /></View>
               <View style={s.crosshairContents}>
-                <View style={[s.crosshairLabel, { backgroundColor: theme.navy }]}>
-                  <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 12 }}>{mapPick === 'origin' ? '출발지' : '목적지'}</Text>
+                <View style={s.crosshairLabel}>
+                  <Text style={s.crosshairLabelText}>{mapPick === 'origin' ? '출발 위치' : '도착 위치'}</Text>
                 </View>
-                <Image accessible={false} resizeMode="contain" style={s.pickerPin}
-                  source={dark ? require('../../../assets/web-ui/picker-pin-dark.png') : require('../../../assets/web-ui/picker-pin.png')} />
               </View>
-              <View style={[s.crosshairTarget, { borderColor: theme.accent }]} />
+              <Image accessible={false} resizeMode="contain" style={s.pickerPin} fadeDuration={0}
+                source={dark ? require('../../../assets/web-ui/picker-pin-dark.png') : require('../../../assets/web-ui/picker-pin.png')} />
             </View>
-            <View style={[s.picker, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-              <Text style={{ fontSize: 12, color: theme.text }}>지도를 움직여 {mapPick === 'origin' ? '출발지' : '목적지'}를 골라 주세요.</Text>
-              {!!notice && <Text style={{ color: theme.error, fontSize: 11 }}>{notice}</Text>}
-              <SheetButton label={mapPick === 'origin' ? '이 위치에서 출발' : '이 위치로 도착'} disabled={!bounds} onPress={() => void confirmMapCenter()} />
-              <Pressable accessibilityRole="button" onPress={() => { setMapPick(undefined); setSheet('full'); }}>
-                <Text style={{ color: theme.accent, fontSize: 12, textAlign: 'center' }}>취소</Text>
-              </Pressable>
+            <View pointerEvents="box-none" style={[s.pickerRow, { bottom: PEEK_SHEET_HEIGHT + 16 }]}>
+              <View accessibilityLiveRegion="polite" style={[s.picker, { backgroundColor: theme.v('surface', '#FFFFFF') }]}>
+                <Text style={[s.pickerText, { color: theme.v('text') }]}>
+                  지도를 움직여 중앙 핀을 {mapPick === 'origin' ? '출발' : '도착'} 위치에 맞춰 주세요.
+                </Text>
+                {!!notice && <Text style={[s.pickerNotice, { color: warning }]}>{notice}</Text>}
+                <SheetButton label={mapPick === 'origin' ? '이 위치에서 출발' : '이 위치로 도착'} disabled={!bounds} onPress={() => void confirmMapCenter()} />
+                <Pressable accessibilityRole="button" onPress={() => { setMapPick(undefined); setSheet('full'); }} style={s.pickerCancel}>
+                  <Text style={[s.pickerCancelText, { color: theme.v('text') }]}>취소</Text>
+                </Pressable>
+              </View>
             </View>
           </>}
-          {!mapPick && <BottomSheet level={sheet} heights={heights} dragHeight={dragHeight} onDrag={setDragHeight}
+          <BottomSheet level={sheet} heights={heights} dragHeight={dragHeight} onDrag={setDragHeight}
             onLevel={(level) => { if (level !== sheet) Keyboard.dismiss(); setShowSearch(false); setSheet(level); }}>
             <ScrollView key={selectedId ? `station:${selectedId}` : 'main'} ref={sheetScroll} style={s.sheetContent}
               keyboardShouldPersistTaps="handled" nestedScrollEnabled
@@ -693,9 +721,9 @@ function RiderHome({ initialMap }: { initialMap: SavedMapLocation }) {
                       requestAnimationFrame(() => sheetScroll.current?.scrollTo({ y: position, animated: true }));
                     }}
                   />
-                  {smokeRoute && <View style={s.smoke}><Text style={{ color: theme.text, fontSize: 12 }}>
+                  {smokeRoute && <View style={s.smoke}><Text style={{ color: theme.v('text'), fontSize: 12, lineHeight: lh(12) }}>
                     도보 → 자전거 → 도보 · {distanceLabel(smokeRoute.distanceMeters)} · 약 {Math.ceil(smokeRoute.durationSeconds / 60)}분
-                  </Text><Pressable accessibilityRole="button" onPress={() => check.reset()}><Text style={{ color: theme.accent }}>개발용 경로 닫기</Text></Pressable></View>}
+                  </Text><Pressable accessibilityRole="button" onPress={() => check.reset()}><Text style={{ color: theme.v('accentText'), fontSize: 12, lineHeight: lh(12) }}>개발용 경로 닫기</Text></Pressable></View>}
                   <View style={s.routeFooter}>{footer}</View>
                 </> : <ListPanel
                   favorites={showSaved}
@@ -732,36 +760,45 @@ function RiderHome({ initialMap }: { initialMap: SavedMapLocation }) {
                   moreLabel={!showSaved && !submittedSearch && nearbyLimit !== null && sortedList.length > nearbyLimit
                     ? `반경 ${distanceLabel(radius)} 안의 ${sortedList.length}곳 모두 보기` : undefined}
                   showMore={() => setNearbyLimit(null)}
-                  notice={<View style={s.notes}>
-                    {!submittedSearch && <>
-                      {!!bounds && !isSupportedViewport(bounds) && <Text style={{ color: theme.muted, fontSize: 11 }}>지도를 확대하면 대여소를 볼 수 있어요.</Text>}
-                      {viewport.data?.truncated && <Text style={{ color: theme.muted, fontSize: 11 }}>화면 중앙에서 가까운 대여소를 표시했어요.</Text>}
-                      {viewport.isError && <Text style={{ color: theme.error, fontSize: 11 }}>지도 대여소를 조회하지 못했어요. {describeApiError(viewport.error)}</Text>}
-                      {clusters.isError && <Text style={{ color: theme.error, fontSize: 11 }}>지도 대여소 묶음을 조회하지 못했어요. {describeApiError(clusters.error)}</Text>}
-                      {listQuery.isError && <Text accessibilityLiveRegion="polite" style={[s.subtleNotice, { color: theme.warning }]}>{describeApiError(listQuery.error)}</Text>}
-                    </>}
-                    {!!submittedSearch && search.pending && <Text accessibilityLiveRegion="polite" style={[s.searchLoading, { color: theme.text }]}>검색하고 있어요…</Text>}
+                  notice={<>
+                    {!submittedSearch && !!bounds && !isSupportedViewport(bounds) &&
+                      <Text style={[s.subtleNotice, { color: muted }]}>지도를 확대하면 대여소를 볼 수 있어요.</Text>}
+                    {!submittedSearch && viewport.data?.truncated &&
+                      <Text style={[s.subtleNotice, { color: muted }]}>화면 중앙에서 가까운 대여소를 표시했어요.</Text>}
+                    {!!submittedSearch && search.pending && <Text accessibilityLiveRegion="polite" style={[s.searchLoading, { color: theme.v('text') }]}>검색하고 있어요…</Text>}
                     {searchFailed && <View style={s.searchFailure}>
-                      <RiderIcon name="search" size={30} color={theme.muted} />
-                      <Text accessibilityLiveRegion="polite" style={[s.searchFailureTitle, { color: theme.muted }]}>검색에 연결하지 못했어요</Text>
+                      <RiderIcon name="search" size={30} color={theme.v('muted', '#9BA3AE')} />
+                      <Text accessibilityLiveRegion="polite" style={[s.searchFailureTitle, { color: theme.v('muted', '#677485') }]}>검색에 연결하지 못했어요</Text>
                       <Pressable accessibilityRole="button" onPress={refreshStations} style={s.retrySearch}>
-                        <Text style={{ color: theme.accent, fontSize: 12 }}>다시 검색</Text>
+                        <Text style={[s.retrySearchText, { color: theme.v('accentText') }]}>다시 검색</Text>
                       </Pressable>
                     </View>}
-                    {matches?.places.map((place, index) => <SubmittedPlaceRow key={`${place.name}:${index}`} place={place} term={submittedSearch}
-                      onPress={() => openPlace(place, submittedSearch)} />)}
+                    {!!matches?.places.length && <View>
+                      {matches.places.map((place, index) => <SubmittedPlaceRow key={`${place.name}:${index}`} place={place} term={submittedSearch}
+                        onPress={() => openPlace(place, submittedSearch)} />)}
+                    </View>}
                     {!!submittedSearch && !search.pending && !searchFailed && (search.places.isError || search.stations.isError) &&
-                      <Text accessibilityLiveRegion="polite" style={[s.subtleNotice, { color: theme.warning }]}>
+                      <Text accessibilityLiveRegion="polite" style={[s.subtleNotice, { color: warning }]}>
                         {search.places.isError ? '장소 검색 연결을 확인하지 못했어요. 대여소 이름으로도 검색할 수 있어요.'
                           : '대여소 검색 연결을 확인하지 못했어요. 장소 검색 결과는 계속 이용할 수 있어요.'}
                       </Text>}
-                  </View>}
+                  </>}
+                  errorNotice={!submittedSearch && listQuery.isError
+                    ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[s.subtleNotice, { color: warning }]}>{describeApiError(listQuery.error)}</Text>
+                    : undefined}
                   footer={footer}
                 />}
             </ScrollView>
-          </BottomSheet>}
+          </BottomSheet>
+          {toastMessage && <View accessibilityLiveRegion="polite" style={[s.toast, { backgroundColor: theme.pick('#293444', '#303034') }]}>
+            <RiderIcon name="info" size={19} color="#FFFFFF" />
+            <Text style={s.toastText}>{toastMessage}</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="안내 닫기" hitSlop={10} onPress={() => dismissToast.current()}>
+              <RiderIcon name="close" size={17} color="#FFFFFF" />
+            </Pressable>
+          </View>}
         </View>
-        {showPrivacy && <PrivacyNotice onClose={() => setShowPrivacy(false)} />}
+        {showPrivacy && <PrivacyNotice dark={dark} onClose={() => setShowPrivacy(false)} />}
       </SafeAreaView>
     </RiderTheme.Provider>
   );
@@ -771,24 +808,46 @@ const s = StyleSheet.create({
   shell: { flex: 1 },
   workspace: { flex: 1, overflow: 'hidden' },
   map: { position: 'absolute', top: 0, bottom: PEEK_SHEET_HEIGHT, left: 0, right: 0 },
-  search: { position: 'absolute', top: 14, left: 16, right: 16, zIndex: 3 },
+  search: { position: 'absolute', top: 14, left: 16, right: 16, zIndex: 5 },
   sheetContent: { flex: 1 },
+  // .search-this-area: top 74px, centered on 45% of the width.
+  mapRetryRow: { position: 'absolute', top: 74, left: 0, width: '90%', alignItems: 'center', zIndex: 3 },
+  mapRetry: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingVertical: 12, paddingHorizontal: 15, borderRadius: 25,
+    backgroundColor: ACCENT, elevation: 4, shadowColor: '#233144', shadowOpacity: 0.19, shadowRadius: 9, shadowOffset: { width: 0, height: 4 } },
+  mapRetryText: { color: '#FFFFFF', fontSize: 10, lineHeight: lh(10) },
   selectedLabelRow: { position: 'absolute', left: 0, right: 0, alignItems: 'center', zIndex: 2 },
   selectedPlaceLabel: { maxWidth: '82%', borderRadius: 5, paddingVertical: 5, paddingHorizontal: 9 },
-  crosshair: { position: 'absolute', alignSelf: 'center', width: 104, height: 0, alignItems: 'center', zIndex: 2 },
-  crosshairContents: { position: 'absolute', bottom: 0, width: '100%', alignItems: 'center' },
-  pickerPin: { width: 34, height: 45 },
-  crosshairTarget: { position: 'absolute', top: -8, width: 16, height: 16, borderRadius: 8, borderWidth: 2, backgroundColor: '#FFFFFF66' },
-  crosshairLabel: { borderRadius: 15, paddingVertical: 7, paddingHorizontal: 10, marginBottom: 4 },
-  picker: { position: 'absolute', left: 12, right: 12, bottom: 16, borderRadius: 16, padding: 14, gap: 8, borderWidth: 1, zIndex: 3 },
-  toast: { position: 'absolute', left: 16, right: 72, padding: 10, borderRadius: 8, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 5, zIndex: 3 },
+  selectedPlaceText: { fontSize: 10, lineHeight: lh(10), fontWeight: '600' },
+  // .origin-crosshair: the pin tip and the target sit on the map's center.
+  crosshair: { position: 'absolute', left: '50%', width: 0, height: 0, zIndex: 4 },
+  crosshairTarget: { position: 'absolute', left: -10, top: -10, width: 20, height: 20, borderRadius: 10, borderWidth: 2,
+    borderColor: ACCENT, alignItems: 'center', justifyContent: 'center' },
+  crosshairTargetInner: { width: 16, height: 16, borderRadius: 8, borderWidth: 2, borderColor: '#FFFFFF', backgroundColor: '#2563A633' },
+  crosshairContents: { position: 'absolute', bottom: 52, left: -150, width: 300, alignItems: 'center' },
+  crosshairLabel: { paddingVertical: 7, paddingHorizontal: 12, borderWidth: 2, borderColor: '#FFFFFF', borderRadius: 20, backgroundColor: '#203C60',
+    elevation: 3, shadowColor: '#102C54', shadowOpacity: 0.25, shadowRadius: 4, shadowOffset: { width: 0, height: 2 } },
+  crosshairLabelText: { color: '#FFFFFF', fontWeight: '700', fontSize: 13, lineHeight: lh(13) },
+  pickerPin: { position: 'absolute', left: -17, bottom: 0, width: 34, height: 45 },
+  pickerRow: { position: 'absolute', left: 12, right: 12, alignItems: 'center', zIndex: 5 },
+  // .origin-picker: box-shadow 0 4px 24px #18355533
+  picker: { width: '100%', maxWidth: 340, borderRadius: 16, padding: 14, alignItems: 'stretch',
+    elevation: 6, shadowColor: '#183555', shadowOpacity: 0.2, shadowRadius: 12, shadowOffset: { width: 0, height: 4 } },
+  pickerText: { fontSize: 12, lineHeight: lh(12), marginBottom: 10, textAlign: 'center' },
+  pickerNotice: { fontSize: 11, lineHeight: lh(11, 1.7), marginBottom: 10, textAlign: 'center' },
+  pickerCancel: { marginTop: 8, alignSelf: 'center', paddingVertical: 1, paddingHorizontal: 6 },
+  pickerCancelText: { fontSize: 16, lineHeight: lh(16) },
+  // .toast on mobile: bottom 20px, width calc(100% - 32px), box-shadow 0 6px 35px #18212d33
+  toast: { position: 'absolute', left: 16, right: 16, bottom: 20, padding: 14, borderRadius: 12, flexDirection: 'row', alignItems: 'center',
+    gap: 12, zIndex: 20, elevation: 10, shadowColor: '#18212D', shadowOpacity: 0.2, shadowRadius: 17, shadowOffset: { width: 0, height: 6 } },
+  toastText: { flex: 1, color: '#FFFFFF', fontSize: 11, lineHeight: lh(11, 1.7) },
   footer: { paddingVertical: 12, gap: 12 },
+  footerText: { fontSize: 11, lineHeight: lh(11) },
   routeFooter: { paddingHorizontal: 22, paddingBottom: 24 },
-  notes: { gap: 5, marginBottom: 5 },
-  subtleNotice: { fontSize: 11, lineHeight: 18.7, paddingVertical: 12 },
-  searchLoading: { fontSize: 12, padding: 30, textAlign: 'center' },
+  subtleNotice: { fontSize: 11, lineHeight: lh(11, 1.7), paddingVertical: 12 },
+  searchLoading: { fontSize: 12, lineHeight: lh(12), padding: 30, textAlign: 'center' },
   searchFailure: { alignItems: 'center', paddingVertical: 35, paddingHorizontal: 6 },
-  searchFailureTitle: { fontSize: 13, fontWeight: '500', marginTop: 16, marginBottom: 9 },
+  searchFailureTitle: { fontSize: 13, lineHeight: lh(13), fontWeight: '500', marginTop: 16, marginBottom: 9 },
   retrySearch: { padding: 10 },
+  retrySearchText: { fontSize: 12, lineHeight: lh(12) },
   smoke: { padding: 15, gap: 6 },
 });

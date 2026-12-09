@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { expo } from '../../../app.json';
-import { RIDER_THEME_KEY, riderThemes } from '../../screens/home/ui/theme';
+import { ACCENT, automaticDark, lh, RIDER_THEME_KEY, riderThemes } from '../../screens/home/ui/theme';
 import { loadMaintenanceState, type ClientConfigParams } from '../api/clientConfig';
 import { onMaintenance, type MaintenanceState } from '../api/maintenanceState';
 
@@ -54,23 +54,23 @@ function MaintenanceScreen({ message, checking, onRetry }: {
   checking: boolean;
   onRetry: () => void;
 }) {
-  const [dark, setDark] = useState(() => {
-    const hour = new Date().getHours();
-    return hour < 7 || hour >= 19;
-  });
+  const [preference, setPreference] = useState<'light' | 'dark' | null>(null);
+  const [clock, setClock] = useState(() => new Date());
+  const dark = preference ? preference === 'dark' : automaticDark(clock);
   const { width } = useWindowDimensions();
   const theme = riderThemes[dark ? 'dark' : 'light'];
 
   useEffect(() => {
     let mounted = true;
     void AsyncStorage.getItem(RIDER_THEME_KEY).then((stored) => {
-      if (mounted && (stored === 'light' || stored === 'dark')) setDark(stored === 'dark');
+      if (mounted && (stored === 'light' || stored === 'dark')) setPreference(stored);
     }).catch(() => {});
-    return () => { mounted = false; };
+    const timer = setInterval(() => setClock(new Date()), 30_000);
+    return () => { mounted = false; clearInterval(timer); };
   }, []);
 
   return (
-    <SafeAreaView style={[styles.screen, { backgroundColor: dark ? theme.raised : '#F7F8FA' }]}>
+    <SafeAreaView style={[styles.screen, { backgroundColor: theme.v('raised', '#F7F8FA') }]}>
       <StatusBar style={dark ? 'light' : 'dark'} />
       <ScrollView contentContainerStyle={styles.content}>
         <Image
@@ -80,9 +80,9 @@ function MaintenanceScreen({ message, checking, onRetry }: {
           source={dark ? require('../../../assets/web-ui/brand-logo-dark.png') : require('../../../assets/web-ui/brand-logo.png')}
           style={{ width: Math.min(220, width * 0.6), aspectRatio: 3 }}
         />
-        <Image accessible={false} source={require('../../../assets/web-ui/info.png')} style={[styles.infoIcon, { tintColor: theme.text }]} />
-        <Text accessibilityRole="header" style={[styles.heading, { color: theme.text }]}>서비스 점검 중</Text>
-        <Text accessibilityLiveRegion="polite" style={[styles.message, { color: theme.muted }]}>{message}</Text>
+        <Image accessible={false} source={require('../../../assets/web-ui/info.png')} style={[styles.infoIcon, { tintColor: theme.v('text') }]} />
+        <Text accessibilityRole="header" style={[styles.heading, { color: theme.v('text') }]}>서비스 점검 중</Text>
+        <Text accessibilityLiveRegion="polite" style={[styles.message, { color: theme.v('muted', '#52657C') }]}>{message}</Text>
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ disabled: checking, busy: checking }}
@@ -102,13 +102,13 @@ const styles = StyleSheet.create({
   screen: { flex: 1 },
   content: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 24 },
   infoIcon: { width: 34, height: 34 },
-  heading: { fontSize: 22, fontWeight: '700', textAlign: 'center', includeFontPadding: false },
-  message: { maxWidth: 420, fontSize: 16, lineHeight: 27.2, textAlign: 'center', includeFontPadding: false },
+  heading: { fontSize: 22, lineHeight: lh(22), fontWeight: '700', textAlign: 'center', includeFontPadding: false },
+  message: { maxWidth: 420, fontSize: 16, lineHeight: lh(16, 1.7), textAlign: 'center', includeFontPadding: false },
   retry: {
     minHeight: 48, alignItems: 'center', justifyContent: 'center', flexDirection: 'row',
-    gap: 6, paddingHorizontal: 8, paddingVertical: 15, borderRadius: 9, backgroundColor: riderThemes.light.accent,
+    gap: 6, paddingHorizontal: 8, paddingVertical: 15, borderRadius: 9, backgroundColor: ACCENT,
   },
   checking: { opacity: 0.5 },
   retryIcon: { width: 18, height: 18, tintColor: '#FFFFFF' },
-  retryLabel: { color: '#FFFFFF', fontSize: 12, fontWeight: '600', includeFontPadding: false },
+  retryLabel: { color: '#FFFFFF', fontSize: 12, lineHeight: lh(12), fontWeight: '600', includeFontPadding: false },
 });
