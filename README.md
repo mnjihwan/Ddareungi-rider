@@ -234,6 +234,10 @@ OD CSV/ZIP은 `bikeseoul_data/data/oa-21229`, 이용통계 CSV는 `bikeseoul_dat
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\collect-data-once.ps1
 ```
 
+## 웹 배포 (Cloudflare Pages)
+
+웹은 Cloudflare Pages에 정적 파일로 올리고 `drider.kro.kr`로 연결합니다. Pages 빌드에 `VITE_API_BASE_URL`(백엔드 HTTPS origin)과 `KAKAO_MAPS_JAVASCRIPT_KEY`를 지정하고, 백엔드에는 `APP_CORS_ALLOWED_ORIGINS=https://drider.kro.kr`을 설정합니다. Pages 설정, 도메인 연결, 카카오 도메인 등록, 백엔드 요건(Supabase 사용 시 차이 포함)은 [docs/deploy-cloudflare-pages.md](docs/deploy-cloudflare-pages.md)를 참고하세요.
+
 ## 배포 (EC2, Phase 3 O7 초안)
 
 저장소 Actions 변수 `DEPLOY_TARGET=aws-ec2`를 설정한 경우, main에 push되어 CI가 성공하면 `.github/workflows/deploy.yml`이 `production` 환경 승인 후 GitHub OIDC로 AWS 역할을 맡아 이미지를 ECR에 커밋 SHA 태그로 올리고, **전용 SSM Command 문서**(`deploy/aws/ssm-document-deploy.json`, 기본 이름 `ddareungi-deploy`)로 EC2에 설치된 `deploy/ec2/deploy.sh`를 실행합니다. 문서는 호스트 스크립트의 sha256이 배포 커밋과 같을 때만 실행하므로 `deploy.sh`가 바뀐 커밋은 관리자가 먼저 호스트 스크립트를 갱신해야 합니다. 스크립트는 blue/green(127.0.0.1:18081/18082)으로 새 컨테이너의 readiness를 확인하고, 새 색 포트를 직접 스모크한 뒤 nginx upstream을 바꾸고, nginx 경유 스모크가 실패하면 되돌립니다(INT/TERM 신호도 롤백). 스모크는 `/api/client-config?platform=web`의 `maintenance` 값과 `/api/v1/routes/status`의 `"configured":true`를 확인합니다.
