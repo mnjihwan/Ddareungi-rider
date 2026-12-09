@@ -236,7 +236,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\collect-data-once.
 
 ## 배포 (EC2, Phase 3 O7 초안)
 
-main에 push되어 CI가 성공하면 `.github/workflows/deploy.yml`이 `production` 환경 승인 후 GitHub OIDC로 AWS 역할을 맡아 이미지를 ECR에 커밋 SHA 태그로 올리고, **전용 SSM Command 문서**(`deploy/aws/ssm-document-deploy.json`, 기본 이름 `ddareungi-deploy`)로 EC2에 설치된 `deploy/ec2/deploy.sh`를 실행합니다. 문서는 호스트 스크립트의 sha256이 배포 커밋과 같을 때만 실행하므로 `deploy.sh`가 바뀐 커밋은 관리자가 먼저 호스트 스크립트를 갱신해야 합니다. 스크립트는 blue/green(127.0.0.1:18081/18082)으로 새 컨테이너의 readiness를 확인하고, 새 색 포트를 직접 스모크한 뒤 nginx upstream을 바꾸고, nginx 경유 스모크가 실패하면 되돌립니다(INT/TERM 신호도 롤백). 스모크는 `/api/client-config?platform=web`의 `maintenance` 값과 `/api/v1/routes/status`의 `"configured":true`를 확인합니다.
+저장소 Actions 변수 `DEPLOY_TARGET=aws-ec2`를 설정한 경우, main에 push되어 CI가 성공하면 `.github/workflows/deploy.yml`이 `production` 환경 승인 후 GitHub OIDC로 AWS 역할을 맡아 이미지를 ECR에 커밋 SHA 태그로 올리고, **전용 SSM Command 문서**(`deploy/aws/ssm-document-deploy.json`, 기본 이름 `ddareungi-deploy`)로 EC2에 설치된 `deploy/ec2/deploy.sh`를 실행합니다. 문서는 호스트 스크립트의 sha256이 배포 커밋과 같을 때만 실행하므로 `deploy.sh`가 바뀐 커밋은 관리자가 먼저 호스트 스크립트를 갱신해야 합니다. 스크립트는 blue/green(127.0.0.1:18081/18082)으로 새 컨테이너의 readiness를 확인하고, 새 색 포트를 직접 스모크한 뒤 nginx upstream을 바꾸고, nginx 경유 스모크가 실패하면 되돌립니다(INT/TERM 신호도 롤백). 스모크는 `/api/client-config?platform=web`의 `maintenance` 값과 `/api/v1/routes/status`의 `"configured":true`를 확인합니다.
 
 - 수동 실행(Actions → Deploy → Run workflow): `action=deploy` + `image_tag`(이전 SHA로 롤백), `action=force-restart` + `image_tag`(같은 이미지를 바뀐 env·비밀로 재생성), `action=maintenance-on|off`(`image_tag` 비움, 점검 켜기·끄기).
 - AWS 계정·리전·저장소·역할·인스턴스 값은 저장소에 없고 GitHub Environment 변수(`SSM_DEPLOY_DOCUMENT` 선택)와 자리표시자로만 둡니다. 런타임 비밀은 SSM Parameter Store SecureString이며, 조회 실패나 0개면 배포를 중단합니다.

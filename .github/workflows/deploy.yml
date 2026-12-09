@@ -3,6 +3,10 @@ name: Deploy
 # CD to a single EC2 host (phase 3 O7). See docs/deploy-ec2.md.
 # - workflow_run: after CI succeeds for a push to main, build and push images tagged with the commit SHA
 #   (ECR tags are immutable), then deploy the image digests with blue/green on EC2 via SSM Run Command.
+#   Only when the repository variable DEPLOY_TARGET is `aws-ec2`. It must be a repository-level variable: a job
+#   condition is evaluated before the job enters the `production` environment, so environment variables are not
+#   visible there. Without it pushes to main skip this job instead of failing while the site runs elsewhere
+#   (e.g. the web on Cloudflare Pages, docs/deploy-cloudflare-pages.md).
 # - workflow_dispatch(action, image_tag): no build.
 #     deploy          redeploy/rollback an image that already exists in ECR (image_tag required)
 #     force-restart   recreate the backend from an existing image even when its digest is active (picks up a
@@ -49,6 +53,7 @@ jobs:
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'workflow_run' &&
+       vars.DEPLOY_TARGET == 'aws-ec2' &&
        github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_branch == 'main' &&
