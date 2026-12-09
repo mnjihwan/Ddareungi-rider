@@ -1,4 +1,4 @@
-import {loadMapLocation, saveMapLocation} from "./lib/mapLocationStorage";
+import {displaySavedMapLabel, loadMapLocation, saveMapLocation} from "./lib/mapLocationStorage";
 import {requestLocation, MAX_LOCATION_ACCURACY} from "./lib/location";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -8,14 +8,18 @@ import {
   favoriteStations,
   searchPlaces,
   searchStations,
-  viewportStations,
   nearbySubways,
   forecastPath, loadForecasts,
+  unwrap, type ApiEnvelope, apiErrorMessage,
 } from "./lib/api";
-import { INITIAL_LOCATION, type Coordinates, type Station, type MapBounds, type BikeRoute, type Place, type RouteEndpointRole } from "./lib/types";
+import { INITIAL_LOCATION, stationLocation, type Coordinates, type Station, type MapBounds, type RoutePlan, type Place, type RouteEndpointRole } from "./lib/types";
+import { visibleClusterStationCount } from "./lib/mapClusters";
+import { useMapStationData } from "./lib/useMapStationData";
+import { MaintenanceGate } from "./components/MaintenanceGate";
 import {useRecentPlaces} from './lib/useRecentPlaces';
 import { useFavorites } from "./lib/useFavorites";
 import { availability, compareOutlooks, stationOutlook } from "./lib/status";
+import { displayStationName } from "./lib/stationName";
 import { StationMap } from "./components/StationMap";
 import { StationCard } from "./components/StationCard";
 import { StationDetail } from "./components/StationDetail";
@@ -27,11 +31,19 @@ import {bestSearchScore, searchMatchLabel} from './lib/koreanSearch';
 import { useTheme } from "./lib/useTheme";
 import { ThemeToggle } from "./components/ThemeToggle";
 
+/** The maintenance screen (Phase 3 A7) lives in MaintenanceGate; MainApp is the regular app. */
+const MESSAGE_DURATION_MS = 6_000;
+
 export default function App() {
+  return <MaintenanceGate><MainApp /></MaintenanceGate>;
+}
+
+function MainApp() {
   const {theme, changeTheme} = useTheme();
   const [initialMap] = useState(()=>loadMapLocation() ?? {location: INITIAL_LOCATION, label: "강남역 주변"});
   const [center, setCenter] = useState(initialMap.location);
   const [viewport, setViewport] = useState<MapBounds | null>(null);
+  const [mapLevel, setMapLevel] = useState<number | null>(null);
   const [nearbyLimit, setNearbyLimit] = useState<number | null>(5);
   const [focus, setFocus] = useState({
     location: initialMap.location,
@@ -47,9 +59,16 @@ export default function App() {
     [submitted, setSubmitted] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null),
     [sheet, setSheet] = useState<"peek" | "mid" | "full">("mid");
-  const [message, setMessage] = useState(""),
+  const [message, setMessage] = useState<{ text: string; showInitialMap?: boolean } | null>(null),
     [locating, setLocating] = useState(false),
     [, tick] = useState(0);
+  useEffect(() => {
+    if (!message) return;
+    const timer = window.setTimeout(() => {
+      setMessage(current => current === message ? null : current);
+    }, MESSAGE_DURATION_MS);
+    return () => window.clearTimeout(timer);
+  }, [message]);
   const drag = useRef<number | null>(null);
   const initialLocationRequested = useRef(false);
   const allowInitialLocation = useRef(true);
@@ -60,7 +79,10 @@ export default function App() {
     locate(true);
   }, []);
   const [forecastMinutes, setForecastMinutes] = useState(0);
-  const [route, setRoute] = useState<BikeRoute | null>(null);
+  const [routePlan, setRoutePlan] = useState<RoutePlan | null>(null);
+  const [routeIndex, setRouteIndex] = useState(0);
+  const route = routePlan ? routePlan.routes[routeIndex] ?? routePlan.routes[0] ?? null : null;
+  function setRoute(plan: RoutePlan | null) { setRoutePlan(plan); setRouteIndex(0); }
   const [planningRoute, setPlanningRoute] = useState(false);
   const [pinnedRouteStations, setPinnedRouteStations] = useState<Station[]>([]);
   const hideStationMarkers = view === "route" && (planningRoute || route !== null);
@@ -86,7 +108,7 @@ export default function App() {
   const mode = useQuery({
     queryKey: ["mode"],
     queryFn: async ({ signal }) =>
-      (await api.get("/status", { signal })).data.data.mode,
+      unwrap((await api.get<ApiEnvelope<{ mode: string }>>("/status", { signal })).data).mode,
     staleTime: Infinity,
   });
   const stations = useQuery({
@@ -94,30 +116,20 @@ export default function App() {
     queryFn: ({ signal }) => nearby(center, radius, signal),
     staleTime: 30000,
     refetchInterval: 60000,
-    retry: 1,
   });
   const saved = useQuery({
     queryKey: ["favorites", favorites.ids, center],
     queryFn: ({ signal }) => favoriteStations(favorites.ids, center, signal),
     enabled: favorites.ids.length > 0,
     refetchInterval: 60000,
-    retry: 1,
   });
-  const mapStations = useQuery({
-    queryKey: ["viewport", viewport],
-    queryFn: ({signal}) => viewportStations(viewport!, signal),
-    enabled: !!viewport && mapReady,
-    placeholderData: previous => previous,
-    staleTime: 30000,
-    refetchInterval: 60000,
-    retry: 1,
-  });
+  // Phase 3 R4 map data (viewport stations or server clusters): see lib/useMapStationData.
+  const { mapMode, mapStations, mapClusters, activeMapQuery } = useMapStationData({ viewport, mapLevel, mapReady, hideStationMarkers });
   const selectedQuery = useQuery({
     queryKey: ["selected", selectedId, center],
     queryFn: ({ signal }) => favoriteStations([selectedId!], center, signal),
     enabled: !!selectedId,
     refetchInterval: 60000,
-    retry: 1,
   });
   const search = useQuery({
     queryKey: ["search", submitted, center],
@@ -159,11 +171,13 @@ export default function App() {
   [
     ...(route ? [route.departureStation, route.arrivalStation] : []),
     ...(stations.data ?? []),
-    ...(mapStations.data ?? []),
+    ...(mapStations.data?.stations ?? []),
     ...(saved.data ?? []),
     ...(search.data?.stations ?? []),
     ...(selectedQuery.data ?? []),
   ].forEach((s) => merged.set(s.stationId, s));
+  const initialMapLabel = displaySavedMapLabel(initialMap, merged.values());
+  const displayLabel = center === initialMap.location && label === initialMap.label ? initialMapLabel : label;
   const displayedMapStations = hideStationMarkers
     ? Array.from(new Map((route ? [route.departureStation,route.arrivalStation] : pinnedRouteStations)
         .map(station=>[station.stationId,merged.get(station.stationId) ?? station])).values())
@@ -208,7 +222,7 @@ export default function App() {
     setSelectedId(null);
     setView("nearby");
     setSheet("mid");
-    setMessage("");
+    setMessage(null);
   }
   function focusPlace(place:Place, query?:string) {
     allowInitialLocation.current = false;
@@ -229,25 +243,24 @@ export default function App() {
   }
   function chooseEndpoint(role:"origin"|"destination", place:Place, station?:Station) {
     allowInitialLocation.current = false;
-    setEndpointSelection(previous=>({role,place,station,revision:(previous?.revision??0)+1}));
+    const displayPlace = station ? {...place, name:displayStationName(station.stationName)} : place;
+    setEndpointSelection(previous=>({role,place:displayPlace,station,revision:(previous?.revision??0)+1}));
     setRoute(null); setPickingEndpoint(null); setView("route"); setSelectedId(null); setSheet("full");
-    setFocusedPlace(place);
+    setFocusedPlace(displayPlace);
   }
   function select(station: Station) {
-    saveMapLocation(station.location, `${station.stationName} 주변`);
+    saveMapLocation(stationLocation(station), `${displayStationName(station.stationName)} 주변`);
     allowInitialLocation.current = false;
     setFocusedPlace(null);
     if (submitted && view !== "route") recentPlaces.remember(submitted);
     setSelectedId(station.stationId);
-    setFocus((f) => ({ location: station.location, revision: f.revision + 1 }));
+    setFocus((f) => ({ location: stationLocation(station), revision: f.revision + 1 }));
     setSheet("mid");
   }
   function locate(initial = false) {
     const requestId = ++locationRequest.current;
     if (!window.isSecureContext || !navigator.geolocation) {
-      setMessage(
-        "현재 위치를 사용할 수 없어요. 장소 검색이나 지도 이동으로 찾아주세요. 모바일 위치 기능은 HTTPS 연결이 필요해요.",
-      );
+      setMessage({ text: "현재 위치를 사용할 수 없어요. 장소 검색이나 지도 이동으로 찾아주세요. 모바일 위치 기능은 HTTPS 연결이 필요해요." });
       return;
     }
     setLocating(true);
@@ -258,7 +271,7 @@ export default function App() {
         // A delayed permission response must not replace a place the user already chose.
         if (initial && !allowInitialLocation.current) return;
         if (!Number.isFinite(coords.accuracy) || coords.accuracy > MAX_LOCATION_ACCURACY) {
-          setMessage(`현재 위치 오차가 ${Number.isFinite(coords.accuracy) ? `약 ${Math.round(coords.accuracy)}m로 커서` : '확인되지 않아'} 지도를 이동하지 않았어요. 장소 검색으로 실제 위치를 지정해 주세요.`);
+          setMessage({ text: `현재 위치 오차가 ${Number.isFinite(coords.accuracy) ? `약 ${Math.round(coords.accuracy)}m로 커서` : '확인되지 않아'} 지도를 이동하지 않았어요. 장소 검색으로 실제 위치를 지정해 주세요.` });
           return;
         }
         const location = {
@@ -268,7 +281,7 @@ export default function App() {
         setUserLocation(location);
         setUserLocationAccuracy(coords.accuracy);
         go(location, "내 위치 주변", true);
-        if (coords.accuracy > 100) setMessage(`브라우저 위치 오차가 약 ${Math.round(coords.accuracy)}m예요. 실제 위치와 다르면 장소 검색이나 지도에서 출발 위치를 지정해 주세요.`);
+        if (coords.accuracy > 100) setMessage({ text: `브라우저 위치 오차가 약 ${Math.round(coords.accuracy)}m예요. 실제 위치와 다르면 장소 검색이나 지도에서 출발 위치를 지정해 주세요.` });
         setLocating(false);
       },
       (error) => {
@@ -280,7 +293,7 @@ export default function App() {
           : error.code === 3
             ? "위치 확인 시간이 초과됐어요. 현재 위치 버튼으로 다시 시도해 주세요."
             : "브라우저가 현재 위치를 제공하지 못했어요. 운영체제 위치 서비스와 네트워크 연결을 확인해 주세요.";
-        setMessage(reason + (initial ? ` 현재는 ${initialMap.label}을 보여드려요.` : " 장소 검색은 계속 사용할 수 있어요."));
+        setMessage({ text: reason + (initial ? "" : " 장소 검색은 계속 사용할 수 있어요."), showInitialMap: initial });
         setLocating(false);
       },
     );
@@ -307,8 +320,8 @@ export default function App() {
       saved={favorites.ids.includes(selected.stationId)}
       onFavorite={() => favorites.toggle(selected.stationId)}
       onClose={() => setSelectedId(null)}
-      onRoute={() => chooseEndpoint("origin", {name:selected.stationName,address:selected.address,location:selected.location}, selected)}
-      onArrival={() => chooseEndpoint("destination", {name:selected.stationName,address:selected.address,location:selected.location}, selected)}
+      onRoute={() => chooseEndpoint("origin", {name:selected.stationName,address:selected.address ?? "",location:stationLocation(selected)}, selected)}
+      onArrival={() => chooseEndpoint("destination", {name:selected.stationName,address:selected.address ?? "",location:stationLocation(selected)}, selected)}
     />
   );
   return (
@@ -363,17 +376,17 @@ export default function App() {
             onSubmit={() => {
               setFocusedPlace(null);
               if (text.trim().length < 2) {
-                setMessage("장소나 대여소 이름을 두 글자 이상 입력해 주세요.");
+                setMessage({ text: "장소나 대여소 이름을 두 글자 이상 입력해 주세요." });
                 return;
               }
               setSubmitted(text.trim());
               setSelectedId(null);
               setSheet("full");
-              setMessage("");
+              setMessage(null);
             }}
             onChoose={(suggestion,query) => {
               if (suggestion.kind === 'place') openPlace(suggestion.place, query);
-              else {recentPlaces.remember(query);go(suggestion.station.location, `${suggestion.station.stationName} 주변`);select(suggestion.station);}
+              else {recentPlaces.remember(query);go(stationLocation(suggestion.station), `${displayStationName(suggestion.station.stationName)} 주변`);select(suggestion.station);}
             }}/>
           <div className="desktop-shortcuts">{searchShortcuts}</div>
         </section>
@@ -415,7 +428,8 @@ export default function App() {
             <div hidden={view !== "route"} className={selected ? "route-planner-container mobile-hidden" : "route-planner-container"}>
               <RoutePlanner onStationSelectionChange={setPinnedRouteStations} onPlanningChange={setPlanningRoute} active={view === "route"} favoriteStations={(saved.data ?? []).filter(station=>favorites.ids.includes(station.stationId))}
                 favoritesLoading={saved.isFetching} favoritesError={saved.isError}
-                userLocation={userLocation} endpointSelection={endpointSelection} plan={route}
+                userLocation={userLocation} endpointSelection={endpointSelection} plan={routePlan}
+                selectedRouteIndex={routeIndex} onSelectRoute={setRouteIndex}
                 onPlaceSelected={focusPlace}
                 searchCenter={center} onSearchStart={()=>setFocusedPlace(null)}
                 userLocationAccuracy={userLocationAccuracy} pickedEndpoint={pickedEndpoint}
@@ -450,7 +464,7 @@ export default function App() {
                       ? `“${submitted}”`
                       : view === "favorites"
                         ? "저장한 대여소"
-                        : label}
+                        : displayLabel}
                     <span>{list.length}</span>
                   </h2>
                 </div>
@@ -490,7 +504,7 @@ export default function App() {
               <div className="mobile-map-info">
                 {searchShortcuts}
                 <details className="mobile-map-legend"><summary>지도 수량 표시 안내</summary>
-                  <p>파랑 4대 이상 · 노랑 1–3대 · 빨강 0대 · 회색 정보 없음</p>
+                  <p>파랑 4대 이상 · 노랑 1–3대 · 빨강 0대 · 회색 점선 갱신 지연(대여 가능 여부 미확인) · 회색 정보 없음</p>
                 </details>
               </div>
               <div className="list-filter">
@@ -563,8 +577,7 @@ export default function App() {
                 )}
               {!submitted && active.isError && (
                 <p className="error-notice" role="alert">
-                  대여소 정보를 갱신하지 못했어요. 새로고침으로 다시 확인해
-                  주세요.
+                  {apiErrorMessage(active.error, "대여소 정보를 갱신하지 못했어요. 새로고침으로 다시 확인해 주세요.")}
                 </p>
               )}
               {list.map((station) => (
@@ -636,7 +649,8 @@ export default function App() {
             focus={focus}
             userLocation={userLocation}
             onSelect={select}
-            onViewport={setViewport}
+            onViewport={(bounds, level) => {setViewport(bounds);setMapLevel(level);}}
+            clusters={mapMode === "clusters" && !hideStationMarkers ? mapClusters.data ?? null : null}
             onUserPan={location => {
               allowInitialLocation.current=false;
               setCenter(location);
@@ -656,10 +670,13 @@ export default function App() {
           />
           <div className="map-top-label">
             <Icon name="pin" size={16} />
-            {view === "route" ? "따릉이 길찾기" : label}
-            {view !== "route" && <span>목록 {radius < 1000 ? `${radius}m` : `${radius / 1000}km`} · {mapStations.isFetching ? "지도 갱신 중" : `지도 ${mapStations.data?.length ?? 0}곳`}</span>}
+            {view === "route" ? "따릉이 길찾기" : displayLabel}
+            {view !== "route" && <span>목록 {radius < 1000 ? `${radius}m` : `${radius / 1000}km`} · {activeMapQuery.isFetching ? "지도 갱신 중"
+              : `지도 ${mapMode === "clusters" ? visibleClusterStationCount(mapClusters.data?.items ?? [], viewport) : mapStations.data?.stations.length ?? 0}곳`}</span>}
+            {view !== "route" && mapMode === "viewport" && mapStations.data?.truncated &&
+              <span className="map-truncated-badge" role="status">가까운 곳만 표시 중 · 확대하면 모두 보여요</span>}
           </div>
-          {!hideStationMarkers && mapStations.isError && <button className="search-this-area" onClick={() => void mapStations.refetch()}>
+          {!hideStationMarkers && activeMapQuery.isError && <button className="search-this-area" onClick={() => void activeMapQuery.refetch()}>
             <Icon name="refresh" size={17} />지도 대여소 다시 불러오기
           </button>}
           <button
@@ -684,6 +701,10 @@ export default function App() {
               0대
             </span>
             <span>
+              <i className="stale" />
+              갱신 지연
+            </span>
+            <span>
               <i className="unknown" />
               정보 없음
             </span>
@@ -694,9 +715,9 @@ export default function App() {
       {(message || favorites.message) && (
         <div className="toast" role="status">
           <Icon name="info" size={19} />
-          <span>{message || favorites.message}</span>
+          <span>{message?.text ?? favorites.message}{message?.showInitialMap && ` 현재는 ${initialMapLabel}을 보여드려요.`}</span>
           {message && (
-            <button aria-label="안내 닫기" onClick={() => setMessage("")}>
+            <button aria-label="안내 닫기" onClick={() => setMessage(null)}>
               <Icon name="close" size={17} />
             </button>
           )}

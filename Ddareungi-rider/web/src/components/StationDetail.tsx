@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   availability,
@@ -6,10 +6,13 @@ import {
   distanceLabel,
   observationLabel,
   forecastAt,
+  endpointActions,
 } from "../lib/status";
 import { forecastPath, loadForecast } from "../lib/api";
 import type { Station } from "../lib/types";
+import { displayStationName } from "../lib/stationName";
 import { Icon } from "./Icon";
+import { InventoryComparison } from "./InventoryComparison";
 
 export function StationDetail({
   station,
@@ -29,19 +32,26 @@ export function StationDetail({
   onArrival: () => void;
 }) {
   const [minutes, setMinutes] = useState(15);
-  const state = availability(station);
+  const now = Date.now();
+  const state = availability(station, now);
+  const name = displayStationName(station.stationName);
+  const actions = endpointActions(station, sample, now);
+  const departureNoteId = useId(), arrivalNoteId = useId();
+  // One shared note when both buttons have the same reason (e.g. sample data).
+  const sharedNote = !!actions.departure.reason && actions.departure.reason === actions.arrival.reason;
   const forecast = useQuery({
     queryKey: ["forecast", station.stationId],
     queryFn: ({ signal }) => loadForecast(station.stationId, signal),
     enabled: !!forecastPath,
     staleTime: 5 * 60_000,
-    retry: 1,
+    // forecastAt drops a forecast whose baseTime is over 10 minutes old; refresh while the detail stays open.
+    refetchInterval: forecastPath ? 60_000 : false,
   });
   const prediction = forecast.data ? forecastAt(forecast.data, minutes) : null;
   return (
     <section
       className="station-detail"
-      aria-label={`${station.stationName} 상세`}
+      aria-label={`${name} 상세`}
     >
       <div className="detail-top">
         <span className="eyebrow">선택한 대여소</span>
@@ -63,13 +73,13 @@ export function StationDetail({
           </button>
         </div>
       </div>
-      <h2>{station.stationName}</h2>
+      <h2>{name}</h2>
       <p className="detail-address">{station.address || "주소 정보 없음"}</p>
       <div className={`detail-inventory ${state}`}>
         <div>
           <span>{sample ? '샘플 대여 수량 · 실제 데이터 아님' : '지금 대여 가능한 자전거'}</span>
           <strong>
-            {state === "unknown" ? "—" : station.availableBikeCount}
+            {state === "unknown" ? "—" : station.parkingBikeTotCnt}
             <small>{state === "unknown" ? "정보 없음" : "대"}</small>
           </strong>
         </div>
@@ -100,11 +110,12 @@ export function StationDetail({
         <div>
           <Icon name="bike" />
           <span>
-            거치대<strong>{station.rackTotalCount}개</strong>
+            거치대<strong>{station.rackTotCnt ?? "—"}개</strong>
           </span>
         </div>
       </div>
-      <div className="forecast-panel">
+      <InventoryComparison station={station} sample={sample} />
+      {forecastPath && <div className="forecast-panel">
         <div className="forecast-title">
           <span>
             <Icon name="spark" size={18} />
@@ -165,14 +176,25 @@ export function StationDetail({
             예상 수량은 도착 시 대여를 보장하지 않아요.
           </p>
         )}
-      </div>
+      </div>}
       <div className="endpoint-actions">
       <button className="primary-button directions-button" onClick={onRoute}
-        disabled={sample || state === "unknown" || state === "empty"}>
-        <Icon name="arrow" size={18} />여기서 출발
+        disabled={actions.departure.disabled}
+        aria-describedby={actions.departure.reason ? departureNoteId : undefined}>
+        출발지
       </button>
-      <button className="primary-button directions-button" onClick={onArrival} disabled={sample || state === "unknown"}>여기로 도착</button>
+      <button className="primary-button directions-button" onClick={onArrival}
+        disabled={actions.arrival.disabled}
+        aria-describedby={actions.arrival.reason ? (sharedNote ? departureNoteId : arrivalNoteId) : undefined}>도착지</button>
       </div>
+      {(actions.departure.reason || actions.arrival.reason) && (
+        <div className="endpoint-notes" role="status">
+          {sharedNote ? <p id={departureNoteId}>{actions.departure.reason}</p> : <>
+            {actions.departure.reason && <p id={departureNoteId}>출발: {actions.departure.reason}</p>}
+            {actions.arrival.reason && <p id={arrivalNoteId}>도착: {actions.arrival.reason}</p>}
+          </>}
+        </div>
+      )}
     </section>
   );
 }

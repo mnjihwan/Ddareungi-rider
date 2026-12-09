@@ -1,4 +1,5 @@
 import type { Station } from "../lib/types";
+import { displayStationName } from "../lib/stationName";
 import {
   availability,
   AVAILABILITY_LABEL,
@@ -25,12 +26,13 @@ export function StationCard({
   onFavorite: () => void;
 }) {
   const state = availability(station);
+  const name = displayStationName(station.stationName);
   return (
     <article className={`station-card ${selected ? "selected" : ""}`}>
       <button
         className="station-card-select"
         onClick={onSelect}
-        aria-label={`${station.stationName} 상세 보기`}
+        aria-label={`${name} 상세 보기`}
         aria-pressed={selected}
       >
         <div className="station-card-header">
@@ -43,9 +45,9 @@ export function StationCard({
           </span>
         </div>
         <div className="station-card-title">
-          <h3>{station.stationName}</h3>
+          <h3>{name}</h3>
           <span className={`station-count ${state}`}>
-            {state === "unknown" ? "—" : station.availableBikeCount}
+            {state === "unknown" ? "—" : station.parkingBikeTotCnt}
             <small>대</small>
           </span>
         </div>
@@ -57,14 +59,14 @@ export function StationCard({
             {observationLabel(station)}
           </span>
           <span>
-            거치대 {station.rackTotalCount}개<Icon name="chevron" size={14} />
+            거치대 {station.rackTotCnt ?? "—"}개<Icon name="chevron" size={14} />
           </span>
         </div>
       </button>
       <button
         className={`icon-button favorite-button card-star ${saved ? "saved" : ""}`}
         onClick={onFavorite}
-        aria-label={`${station.stationName} ${saved ? "즐겨찾기 해제" : "즐겨찾기 추가"}`}
+        aria-label={`${name} ${saved ? "즐겨찾기 해제" : "즐겨찾기 추가"}`}
         aria-pressed={saved}
       >
         <Icon name="star" size={19} />
