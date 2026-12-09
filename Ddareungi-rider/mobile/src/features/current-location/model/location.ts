@@ -8,6 +8,18 @@ export const LOCATION_MESSAGES = {
   coarse: '현재 위치의 오차 범위가 커요. 장소를 검색하거나 지도에서 정확한 위치를 선택해 주세요.',
 };
 
+/** Object particle for a Korean label, decided by the final syllable's batchim. */
+function objectParticle(label: string): string {
+  const code = label.trimEnd().charCodeAt(label.trimEnd().length - 1);
+  if (code >= 0xAC00 && code <= 0xD7A3) return (code - 0xAC00) % 28 === 0 ? '를' : '을';
+  return '을';
+}
+
+/** A failed startup request names the map shown instead, like the web's initial location notice. */
+export function initialLocationNotice(message: string, mapLabel: string): string {
+  return `${message} 현재는 ${mapLabel}${objectParticle(mapLabel)} 보여드려요.`;
+}
+
 export const LOCATION_MAX_AGE_MS = 120_000;
 const LOCATION_MAX_ACCURACY_METERS = 500;
 

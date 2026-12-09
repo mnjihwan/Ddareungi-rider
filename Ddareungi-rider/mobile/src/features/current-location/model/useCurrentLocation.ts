@@ -21,6 +21,8 @@ export function useCurrentLocation() {
   const [fix, setFix] = useState<LocationFix>();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string>();
+  // True while `message` reports the failure of the request made when the app started.
+  const [initialFailure, setInitialFailure] = useState(false);
   const [locationLoss, setLocationLoss] = useState<LocationLoss>();
   const resume = useRef(0);
   useEffect(() => request.cancel, [request]);
@@ -34,6 +36,7 @@ export function useCurrentLocation() {
       setFix(undefined);
       setLocationLoss(loss);
       setMessage(loss.message);
+      setInitialFailure(false);
     }
     const scheduleExpiry = (version: number) => {
       const delay = Math.max(0, fix.timestamp + LOCATION_MAX_AGE_MS + 1 - Date.now());
@@ -68,13 +71,15 @@ export function useCurrentLocation() {
     request.cancel();
     setPending(false);
     setMessage(undefined);
+    setInitialFailure(false);
   }
 
-  async function locate(onFound: (point: Coordinates) => void) {
+  async function locate(onFound: (point: Coordinates) => void, { initial = false }: { initial?: boolean } = {}) {
     resume.current += 1;
     const signal = request.start();
     setPending(true);
     setMessage(undefined);
+    setInitialFailure(false);
     try {
       const nextFix = await readLocation(source, signal);
       if (signal.aborted) return;
@@ -88,10 +93,11 @@ export function useCurrentLocation() {
         setLocationLoss({ reason: 'access', message: knownMessage });
       }
       setMessage(knownMessage ?? LOCATION_MESSAGES.unavailable);
+      setInitialFailure(initial);
     } finally {
       if (!signal.aborted) setPending(false);
     }
   }
 
-  return { point: fix?.coordinate, accuracy: fix?.accuracy ?? undefined, pending, message, locationLoss, locate, cancel };
+  return { point: fix?.coordinate, accuracy: fix?.accuracy ?? undefined, pending, message, initialFailure, locationLoss, locate, cancel };
 }

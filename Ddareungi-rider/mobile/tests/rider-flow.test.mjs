@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
-import { isCurrentFix, locationLossOnResume, LOCATION_MAX_AGE_MS, LOCATION_MESSAGES, readLocation } from '../src/features/current-location/model/location.ts';
+import { initialLocationNotice, isCurrentFix, locationLossOnResume, LOCATION_MAX_AGE_MS, LOCATION_MESSAGES, readLocation } from '../src/features/current-location/model/location.ts';
 import { asFixedLocation } from '../src/features/route-planning/model/endpoints.ts';
 import { routeStationObservation } from '../src/features/route-planning/model/routeStationObservation.ts';
 import { routeStationRole } from '../src/features/rider-map/model/scenes.ts';
@@ -250,6 +250,15 @@ test('resumed fixes honor permission and services loss before considering age', 
   assert.deepEqual(locationLossOnResume(fix, true, false, expiredAt), { reason: 'access', message: LOCATION_MESSAGES.services });
   assert.deepEqual(locationLossOnResume(fix, true, true, expiredAt), { reason: 'expired', message: LOCATION_MESSAGES.stale });
   assert.equal(locationLossOnResume(fix, true, true, now), undefined);
+});
+
+test('a failed startup location names the map shown instead with the matching particle', () => {
+  assert.equal(initialLocationNotice(LOCATION_MESSAGES.permission, '강남역 주변'),
+    `${LOCATION_MESSAGES.permission} 현재는 강남역 주변을 보여드려요.`);
+  assert.equal(initialLocationNotice(LOCATION_MESSAGES.unavailable, '마지막으로 본 지도'),
+    `${LOCATION_MESSAGES.unavailable} 현재는 마지막으로 본 지도를 보여드려요.`);
+  assert.equal(initialLocationNotice(LOCATION_MESSAGES.services, 'Gangnam'),
+    `${LOCATION_MESSAGES.services} 현재는 Gangnam을 보여드려요.`);
 });
 
 test('storage hydrates before writes, serializes edits and reopens with IDs and queries only', async () => {
