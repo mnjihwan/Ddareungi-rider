@@ -2,9 +2,13 @@
 
 > 현재 작업 내역·코드 현황·미검증 항목·결정 필요 사항은 [docs/status-2026-11-19.md](docs/status-2026-11-19.md)에 정리되어 있습니다(로드맵 Phase 0~3, 개발 브랜치 기준).
 
-현재 서비스는 PC·모바일 브라우저용 `Ddareungi-rider/web`에서 이용할 수 있습니다. Android·iOS 앱 개발은 `Ddareungi-rider/mobile`의 Expo PoC에서 시작합니다. 앱의 현재 상태와 실행 준비는 [모바일 앱 안내](Ddareungi-rider/mobile/README.md), 전체 개발 순서는 [AGENTS.md](AGENTS.md)를 참고하세요.
+현재 서비스는 PC·모바일 브라우저용 `Ddareungi-rider/web`에서 이용할 수 있습니다. Android·iOS 앱은 `Ddareungi-rider/mobile`의 Expo 앱으로 개발 빌드 검증 단계입니다. 앱의 현재 상태와 실행 준비는 [모바일 앱 안내](Ddareungi-rider/mobile/README.md), 전체 개발 순서는 [AGENTS.md](AGENTS.md)를 참고하세요.
 
 Python 기반 대여·반납 수요 학습은 [AI 실행 안내](ai/README.md)를 참고하세요. 요일·10분 통계와 LightGBM을 시간순으로 평가하고 결과를 저장하는 오프라인 기반 코드입니다. 실제 웹 예측 연결 전 단계이며, 원본 수집 방법은 [데이터 수집 안내](docs/data-collection.md)에 있습니다.
+
+## v0.2.0 — API 계약 정비, 모바일 앱, 웹 정적 배포 준비
+
+백엔드 로드맵 Phase 0~3(공통 응답·실시간 최신성·`/routes/search`·Rate Limit·점검 모드·관측), 대여소 재고 비교, Expo 모바일 앱, Cloudflare Pages 웹 배포 준비를 포함합니다. v0.1.0과 호환되지 않는 v1 응답 변경이 있습니다. 변경 내용, 검증 결과와 운영 전 확인사항은 [릴리스 기록](docs/releases/0.2.0.md)을 참고하세요.
 
 ## v0.1.0 — 1차 웹 기능 릴리스
 
