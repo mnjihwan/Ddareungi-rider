@@ -82,7 +82,8 @@ export function RiderMap({
   const [error, setError] = useState<string>();
   const moving = useRef(false);
   const projection = useRef(0);
-  const assets = useMemo(() => mapAssets(dark), [dark]);
+  // Image.resolveAssetSource exists only on native platforms, where the Kakao map renders.
+  const assets = useMemo(() => Platform.OS === 'web' ? undefined : mapAssets(dark), [dark]);
   const labels = useMemo(() => markerScene(markers, assets, dark), [markers, assets, dark]);
   const routes = useMemo(() => routeScene(segments, dark), [segments, dark]);
   const options = useMemo(() => ({
