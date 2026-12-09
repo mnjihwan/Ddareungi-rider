@@ -95,6 +95,28 @@ LDPlayer에서 실제 공용 API에 연결해 대여소 번호 `2231`(`ST-761`)�
 
 화면 변경 후 모바일 타입 검사와 테스트 11개, 웹 테스트 82개와 운영 빌드, Android·iOS Hermes 번들 생성이 통과했습니다.
 
+### 웹 화면 정렬과 시작 시 위치 조회 검증 (2026-12-09)
+
+기준은 웹 모바일 화면 정렬([#8](https://github.com/mnjihwan/Ddareungi-rider/pull/8))과 시작 시 현재 위치 조회([#9](https://github.com/mnjihwan/Ddareungi-rider/pull/9))를 병합한 `develop`의 `af98623`입니다. Linux 클라우드 컨테이너에서 Node 22.23.5와 npm 10.9.9를 사용했으며, 에뮬레이터와 실기기는 사용하지 않았습니다.
+
+| 검증 | 실제 결과 |
+| --- | --- |
+| Expo 의존성과 프로젝트 | `npx expo install --check`는 작업 환경의 네트워크 정책이 Expo API(`exp.host`) 접근을 막아 실행하지 못했습니다(미검증). `npx expo-doctor` 1.21.9는 21개 중 19개 통과. 실패한 2개(Expo 설정 스키마 확인, React Native Directory 패키지 확인)는 같은 원인으로 원격 조회에 실패한 항목입니다 |
+| 고정 응답과 타입 | `npm --prefix Ddareungi-rider/mobile run typecheck` 통과, `npm --prefix Ddareungi-rider/mobile test` 26개 통과. 시작 위치 조회 실패 시 대신 보여주는 지도 이름과 조사(`을`·`를`)를 맞춘 안내 문구 테스트를 포함합니다 |
+| 웹 호환성 | `npm --prefix Ddareungi-rider/web run typecheck`, `npm --prefix Ddareungi-rider/web test` 86개, `npm --prefix Ddareungi-rider/web run build` 통과 |
+| 양 플랫폼 번들 | `npx expo export --platform android --platform ios`로 Android·iOS Hermes JavaScript 번들 생성 |
+| CI | GitHub Actions `CI`의 5개 작업(백엔드, 웹, 모바일, Docker 이미지 빌드, 배포 스크립트)이 모두 통과했습니다. PR #8 [48252307137](https://github.com/mnjihwan/Ddareungi-rider/actions/runs/48252307137), `develop` `d806e9a` [48252714394](https://github.com/mnjihwan/Ddareungi-rider/actions/runs/48252714394), PR #9 [48257196086](https://github.com/mnjihwan/Ddareungi-rider/actions/runs/48257196086), `develop` `af98623` [48257593572](https://github.com/mnjihwan/Ddareungi-rider/actions/runs/48257593572) |
+| 웹과 앱 화면 비교 | 고정 응답 API(`infra` 모드)에 웹 개발 서버와 앱의 웹 출력(Expo web)을 함께 연결했습니다. 헤드리스 Chromium에서 논리 크기 360×760으로 라이트·다크 화면을 캡처해 비교했습니다. 대상은 첫 화면, 목록 펼침과 스크롤, 대여소 상세와 스크롤, 검색 제안, 길찾기 입력과 결과·스크롤, 즐겨찾기, 지도에서 선택, 패널 접기, 위치 안내 토스트입니다 |
+| 시작 시 위치 조회 | 같은 비교 환경에서 위치를 허용하면 **내 위치 주변** 제목과 **내 주변역**을 표시하고, 길찾기 출발지에 역지오코딩한 주소를 입력하는 것을 확인했습니다. 위치를 거부하면 “위치 권한을 허용하거나 장소 검색과 지도 선택을 이용해 주세요. 현재는 강남역 주변을 보여드려요.” 토스트를 표시합니다 |
+
+비교 결과 대여소 상세는 픽셀 단위로 일치했습니다. 남은 차이는 아래와 같습니다.
+
+- 앱 문구는 웹의 브라우저 표현을 기기 기준으로 바꿨습니다(예: “이 기기에 저장돼요”, “위치 정확도 약 30m”). 위치 안내 토스트 문구도 앱 기준입니다.
+- 앱 지도는 네이티브 카카오 지도 SDK라 웹 출력에서는 그려지지 않습니다. 지도 영역과 마커는 비교에서 제외했습니다.
+- 일부 글자 줄의 1px 차이는 비교 환경 글꼴(Liberation Sans)의 메트릭에서 생깁니다. 기기 기본 글꼴에서의 줄 높이는 실기기에서 확인합니다.
+
+이번 변경 후 Android·iOS 에뮬레이터와 실기기에서의 화면, 네이티브 카카오 지도 위 마커·경로선, 시작 시 위치 권한 대화상자와 거부·위치 서비스 꺼짐 흐름은 미검증입니다. 위 [Android·iOS 실기기 검증](#androidios-실기기-검증) 시나리오로 확인합니다.
+
 ## 내부 배포와 스토어 준비
 
 표시 이름은 **따릉라이더**, Android 패키지명과 iOS 번들 ID는 **`com.ddareungi.rider`**입니다. 앱 버전은 `0.1.0`, Android `versionCode`와 iOS `buildNumber`는 각각 `1`입니다. `eas.json`은 로컬 버전 설정을 사용합니다. 다음 제출 전 실제 스토어에 기록된 버전·빌드 번호를 확인하고 필요한 값을 올립니다. [Expo 빌드 설정](https://docs.expo.dev/eas/json/) · [Expo 버전 관리](https://docs.expo.dev/build-reference/app-versions/)
