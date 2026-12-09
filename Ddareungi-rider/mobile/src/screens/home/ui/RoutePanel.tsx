@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Station } from '../../../entities/station/model/types';
 import type { Endpoint } from '../../../features/route-planning/model/endpoints';
@@ -67,6 +67,8 @@ export function RoutePanel({
 }: RoutePanelProps) {
   const theme = useRiderTheme();
   const [open, setOpen] = useState<RouteEndpointRole>();
+  // Panel offset inside the sheet's scroll content, so the result scrolls to its own top like `scrollIntoView`.
+  const panelTop = useRef(0);
   const draft = open ? drafts[open] ?? endpointTitle(endpoints[open]) ?? '' : '';
   const search = useSearchSuggestions(draft, center);
   const roleLabel = LABELS[active];
@@ -81,7 +83,7 @@ export function RoutePanel({
   };
 
   return (
-    <View style={s.panel}>
+    <View style={s.panel} onLayout={({ nativeEvent }) => { panelTop.current = nativeEvent.layout.y; }}>
       <StrutEyebrow size={10}>도보 → 따릉이 → 도보</StrutEyebrow>
       <Text style={[s.headline, { color: text }]} accessibilityRole="header">목적지까지 따릉이로</Text>
       <Text style={[s.intro, { color: muted }]}>걸어서 대여하고, 목적지 근처에서 반납하세요.</Text>
@@ -213,12 +215,22 @@ export function RoutePanel({
             })}
           </View> : <Text style={[s.nearbyNotice, { color: muted }]}>1km 이내에 대여소가 없어요. 다른 장소를 검색해 주세요.</Text>}
       </View>}
-      {route && <View onLayout={({ nativeEvent }) => onResultLayout(nativeEvent.layout.y)}>
+      {route && <View onLayout={({ nativeEvent }) => onResultLayout(
+        panelTop.current + nativeEvent.layout.y + resultLeadingMargin(routes.length, Boolean(partial || inventoryError)))}>
         <RouteResult route={route} routes={routes} routeIndex={routeIndex} onRouteIndex={onRouteIndex}
           endpoints={endpoints} stations={routeStations} onStation={onInspectStation} partial={partial} inventoryError={inventoryError} />
       </View>}
     </View>
   );
+}
+
+const OPTIONS_MARGIN_TOP = 18;
+const SUMMARY_MARGIN_TOP = 24;
+
+/** `.route-result` has no padding, so its first child's top margin collapses outside it, where `scrollIntoView` aligns. */
+function resultLeadingMargin(routeCount: number, notice: boolean) {
+  if (routeCount > 1) return OPTIONS_MARGIN_TOP;
+  return notice ? 0 : SUMMARY_MARGIN_TOP;
 }
 
 function RouteResult({ route, routes, routeIndex, onRouteIndex, endpoints, stations, onStation, partial, inventoryError }: {
@@ -385,11 +397,11 @@ const s = StyleSheet.create({
   alignEnd: { textAlign: 'right' },
   stock: { flexShrink: 0, alignItems: 'flex-end' },
   stockCount: { fontSize: 14, lineHeight: lh(14), fontWeight: '700', textAlign: 'right' },
-  options: { gap: 8, marginTop: 18 },
+  options: { gap: 8, marginTop: OPTIONS_MARGIN_TOP },
   option: { gap: 3, borderWidth: 1, borderRadius: 10, paddingVertical: 11, paddingHorizontal: 12 },
   optionHeading: { fontSize: 13, lineHeight: lh(13), fontWeight: '700' },
   optionDetails: { fontSize: 10, lineHeight: lh(10) },
-  summary: { flexDirection: 'row', flexWrap: 'wrap', padding: 18, gap: 35, borderRadius: 12, marginTop: 24 },
+  summary: { flexDirection: 'row', flexWrap: 'wrap', padding: 18, gap: 35, borderRadius: 12, marginTop: SUMMARY_MARGIN_TOP },
   summaryValue: { fontWeight: '700', fontSize: 24, lineHeight: lh(24), marginTop: 5 },
   routeNote: { fontSize: 11, lineHeight: lh(11, 1.8) },
   firstNote: { marginTop: 13 },
