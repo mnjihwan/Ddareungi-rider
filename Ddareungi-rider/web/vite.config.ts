@@ -1,16 +1,20 @@
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import { fileURLToPath } from "node:url";
+import { parseApiOrigin } from "./src/lib/apiOrigin.ts";
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ command, mode }) => {
   const workspaceRoot = fileURLToPath(new URL("../../", import.meta.url));
   const env = loadEnv(mode, workspaceRoot, "");
+  // Fail fast on a mistyped API origin; a deployable build must call the API over https (mixed content is blocked).
+  const apiOrigin = parseApiOrigin(env.VITE_API_BASE_URL, { allowInsecure: command === "serve" });
   return {
     envDir: workspaceRoot,
     define: {
       "import.meta.env.VITE_KAKAO_MAPS_JAVASCRIPT_KEY": JSON.stringify(
         env.KAKAO_MAPS_JAVASCRIPT_KEY || "",
       ),
+      "import.meta.env.VITE_API_BASE_URL": JSON.stringify(apiOrigin),
     },
     plugins: [react()],
     server: {
