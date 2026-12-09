@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { stationLocation, type Station } from '../../entities/station/model/types';
-import type { LocationLoss } from '../../features/current-location/model/location';
+import { initialLocationNotice, type LocationLoss } from '../../features/current-location/model/location';
 import { useCurrentLocation } from '../../features/current-location/model/useCurrentLocation';
 import { useStationListForecasts } from '../../features/forecast/model/useStationForecasts';
 import { requestRouteMappingCheck } from '../../features/rider-map/api/routeMappingCheck';
@@ -178,6 +178,12 @@ function RiderHome({ initialMap }: { initialMap: SavedMapLocation }) {
     return () => { clearInterval(timer); subscription.remove(); };
   }, []);
 
+  // Like the web, look up the current location once at startup. Any later user choice cancels it
+  // (`location.cancel()`), so a delayed permission answer never replaces a place the user picked.
+  useEffect(() => {
+    useDeviceLocation(undefined, true);
+  }, []);
+
   useEffect(() => {
     if (!location.locationLoss || handledLocationLoss.current === location.locationLoss) return;
     handledLocationLoss.current = location.locationLoss;
@@ -331,9 +337,19 @@ function RiderHome({ initialMap }: { initialMap: SavedMapLocation }) {
     setShowSearch(false);
     setNotice(undefined);
     setSheet(next === 'route' && !planner.route && !smokeRoute ? 'full' : 'mid');
-    if (next === 'route' && location.point && !planner.endpoints.origin) {
-      planner.setEndpoint('origin', { name: '현재 위치', coordinate: location.point, fromDevice: true });
-    }
+    if (next === 'route' && location.point && !planner.endpoints.origin) setDeviceEndpoint('origin', location.point);
+  }
+
+  /** Show an address instead of a bare coordinate label, as the web resolves picked and device places. */
+  function labelWithAddress(role: RouteEndpointRole, coordinate: Coordinates) {
+    void reversePlace(coordinate).then((place) => {
+      if (place) planner.labelEndpoint(role, coordinate, place.name, place.address);
+    }).catch(() => {});
+  }
+
+  function setDeviceEndpoint(role: RouteEndpointRole, coordinate: Coordinates) {
+    planner.setEndpoint(role, { name: '현재 위치', coordinate, fromDevice: true });
+    labelWithAddress(role, coordinate);
   }
 
   function selectStation(station: Station) {
@@ -425,7 +441,7 @@ function RiderHome({ initialMap }: { initialMap: SavedMapLocation }) {
     setSheet('full');
   }
 
-  function useDeviceLocation(role?: RouteEndpointRole) {
+  function useDeviceLocation(role?: RouteEndpointRole, initial = false) {
     Keyboard.dismiss();
     setShowSearch(false);
     setMapPick(undefined);
@@ -436,7 +452,7 @@ function RiderHome({ initialMap }: { initialMap: SavedMapLocation }) {
       setNearbyLimit(5);
       if (role) {
         check.reset();
-        planner.setEndpoint(role, { name: '현재 위치', coordinate, fromDevice: true });
+        setDeviceEndpoint(role, coordinate);
         setEndpointDrafts((previous) => ({ ...previous, [role]: undefined }));
         setActiveEndpoint(role);
         setSheet('full');
@@ -444,7 +460,7 @@ function RiderHome({ initialMap }: { initialMap: SavedMapLocation }) {
       setSelected(undefined);
       setSelectedPlace(undefined);
       setFocus(coordinate);
-    });
+    }, { initial });
   }
 
   function chooseMapPosition(coordinate: Coordinates) {
@@ -456,9 +472,7 @@ function RiderHome({ initialMap }: { initialMap: SavedMapLocation }) {
     }
     const role = mapPick;
     choose(role, { name: role === 'origin' ? '지도에서 지정한 출발지' : '지도에서 지정한 목적지', coordinate }, false);
-    void reversePlace(coordinate).then((place) => {
-      if (place) planner.labelEndpoint(role, coordinate, place.name, place.address);
-    }).catch(() => {});
+    labelWithAddress(role, coordinate);
   }
 
   async function confirmMapCenter() {
@@ -507,7 +521,9 @@ function RiderHome({ initialMap }: { initialMap: SavedMapLocation }) {
   const subwayMessage = subway.isError ? '주변역 조회 불가' : subway.isFetching && !subway.data ? '찾는 중…'
     : subway.data?.length === 0 ? '2km 안에 지하철역이 없어요' : undefined;
   const routeEndpoint = planner.endpoints[activeEndpoint];
-  const toastMessage = mapPick ? undefined : notice || location.message;
+  const locationMessage = location.message && location.initialFailure
+    ? initialLocationNotice(location.message, browseLabel) : location.message;
+  const toastMessage = mapPick ? undefined : notice || locationMessage;
   const dismissToast = useRef(() => {});
   dismissToast.current = () => {
     if (notice) setNotice(undefined);
